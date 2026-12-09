@@ -6,8 +6,10 @@
 #
 #   EXT=vsss bash scripts/ext-registry-up.sh
 #
-# Already-healthy stacks are left alone. Pass FORCE_RECREATE=1 to tear the
-# Docker stack down and rebuild it.
+# Already-healthy API containers are left alone, but Keycloak roles + IAM app
+# registration are always re-checked (permissions 401 after login was caused by
+# skipping that when /ping was already green). Pass FORCE_RECREATE=1 to rebuild
+# the Docker stack.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,13 +25,31 @@ ext_stack_banner
 STAFF_URL="http://127.0.0.1:${EXT_STAFF_API_PORT}/ping"
 PARTNER_URL="http://127.0.0.1:${EXT_PARTNER_API_PORT}/ping"
 
+ext_registry_ensure_login_wiring() {
+  # Built-in Docker variants: re-apply Keycloak client roles + IAM app row.
+  if [[ "$EXT_IS_BUILTIN" != "true" ]]; then
+    return 0
+  fi
+  # shellcheck disable=SC1091
+  source "${ROOT_DIR}/scripts/lib/docker-registry.sh"
+  docker_registry_resolve_compose
+  docker_registry_compose_files
+  case "$EXT_DOCKER_PROFILE" in
+    vsss|nsr|farmer)
+      docker_registry_ensure_variant_auth "$EXT_DOCKER_PROFILE" || true
+      ;;
+  esac
+}
+
 if [[ "${FORCE_RECREATE:-0}" != "1" ]] \
    && ext_stack_http_ok "$STAFF_URL" 200 \
    && ext_stack_http_ok "$PARTNER_URL" 200; then
   echo "SR for ${EXT_LABEL} is already up:"
   echo "  staff API   ${STAFF_URL}"
   echo "  partner API ${PARTNER_URL}"
-  echo "Nothing to do. FORCE_RECREATE=1 to rebuild it anyway."
+  echo "==> Re-checking Keycloak roles + IAM app (login permissions) ..."
+  ext_registry_ensure_login_wiring
+  echo "APIs left running. FORCE_RECREATE=1 to rebuild containers."
   exit 0
 fi
 
@@ -71,11 +91,15 @@ if [[ "$fail" -ne 0 ]]; then
   exit 1
 fi
 
+echo "==> Ensuring Keycloak roles + IAM app for login permissions ..."
+ext_registry_ensure_login_wiring
+
 echo
 echo "SR is up."
 echo "  Staff API   http://127.0.0.1:${EXT_STAFF_API_PORT}/ping  (docs: /docs)"
 echo "  Partner API http://127.0.0.1:${EXT_PARTNER_API_PORT}/ping"
 echo "  Staff UI    http://127.0.0.1:${EXT_UI_PORT}"
+echo "  Login       http://localhost:${EXT_UI_PORT}/api/login?redirect_uri=http%3A%2F%2Flocalhost%3A${EXT_UI_PORT}%2F"
 echo "Next (either order, both independent):"
 echo "  EXT=${EXT_TOKEN} make ext-pbms-up"
 echo "  EXT=${EXT_TOKEN} make ext-connector-up"

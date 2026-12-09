@@ -203,6 +203,18 @@ ensure_user() {
     --temporary=false
 }
 
+# Comma/space-separated registry staff clients to ensure. Empty = all three.
+# Used by docker bring-up when iam-staff-portal already exists but a variant
+# (e.g. vsss) was never fully role-seeded — full init was skipped too early.
+keycloak_registry_clients() {
+  local raw="${KEYCLOAK_ENSURE_REGISTRY_CLIENTS:-}"
+  if [[ -z "${raw}" ]]; then
+    echo "nsr-registry-staff-portal farmer-registry-staff-portal vsss-registry-staff-portal"
+    return 0
+  fi
+  echo "${raw}" | tr ',;' ' ' 
+}
+
 ensure_dev_user() {
   ensure_user \
     "${KEYCLOAK_DEV_USER}" \
@@ -211,21 +223,33 @@ ensure_dev_user() {
     "Local" \
     "Developer"
 
-  # Many silent kcadm add-roles calls — look hung without progress (3 clients × N roles).
+  local -a clients=()
+  # shellcheck disable=SC2207
+  clients=( $(keycloak_registry_clients) )
   local role_n="${#REGISTRY_STAFF_CLIENT_ROLES[@]}"
-  local total=$((role_n * 3 + 1))
+  local client_n="${#clients[@]}"
+  local total=$((role_n * client_n))
+  local assign_awe=1
+  if [[ -n "${KEYCLOAK_ENSURE_REGISTRY_CLIENTS:-}" ]]; then
+    # Focused ensure: only the named registry client(s); skip AWE_ADMIN spam.
+    assign_awe=0
+  else
+    total=$((total + 1))
+  fi
   local i=0
-  echo "[keycloak-init] Assigning registry roles to '${KEYCLOAK_DEV_USER}' (${total} kcadm calls; can take a few minutes) ..."
+  echo "[keycloak-init] Assigning registry roles to '${KEYCLOAK_DEV_USER}' (${total} kcadm calls) ..."
   for role in "${REGISTRY_STAFF_CLIENT_ROLES[@]}"; do
-    for client in nsr-registry-staff-portal farmer-registry-staff-portal vsss-registry-staff-portal; do
+    for client in "${clients[@]}"; do
       i=$((i + 1))
       echo "[keycloak-init]   [${i}/${total}] ${KEYCLOAK_DEV_USER} <- ${client}/${role}"
       assign_client_role "${KEYCLOAK_DEV_USER}" "${client}" "${role}"
     done
   done
-  i=$((i + 1))
-  echo "[keycloak-init]   [${i}/${total}] ${KEYCLOAK_DEV_USER} <- awe-admin-portal/AWE_ADMIN"
-  assign_client_role "${KEYCLOAK_DEV_USER}" "awe-admin-portal" "AWE_ADMIN"
+  if [[ "$assign_awe" -eq 1 ]]; then
+    i=$((i + 1))
+    echo "[keycloak-init]   [${i}/${total}] ${KEYCLOAK_DEV_USER} <- awe-admin-portal/AWE_ADMIN"
+    assign_client_role "${KEYCLOAK_DEV_USER}" "awe-admin-portal" "AWE_ADMIN"
+  fi
 }
 
 # AWE seeded policies use alex.carter (Stage 1) and nina.patel (Stage 2).
@@ -286,8 +310,16 @@ ensure_realm
 
 echo "[keycloak-init] Ensuring OIDC clients in realm '${KEYCLOAK_REALM}' ..."
 
+# Focused mode: only iam-staff-portal + named registry client(s) + roles for staff.
+# Set KEYCLOAK_ENSURE_REGISTRY_CLIENTS=vsss-registry-staff-portal (comma-separated OK).
+FOCUSED_ENSURE=0
+if [[ -n "${KEYCLOAK_ENSURE_REGISTRY_CLIENTS:-}" ]]; then
+  FOCUSED_ENSURE=1
+  echo "[keycloak-init] Focused ensure: ${KEYCLOAK_ENSURE_REGISTRY_CLIENTS}"
+fi
+
 # IAM Staff Portal API — confidential client used for the browser SSO code flow.
-# Include Staff/Farmer/NSR UI URLs so Keycloak accepts post_logout_redirect_uri
+# Include Staff/Farmer/NSR/VSSS UI URLs so Keycloak accepts post_logout_redirect_uri
 # (IAM logout uses login_providers.default_redirect_uri).
 # Keycloak 26 kcadm rejects dotted -s 'attributes.foo=...'; pass attributes as JSON.
 IAM_POST_LOGOUT_REDIRECT_URIS="http://localhost:${STAFF_PORTAL_UI_PORT}/*##http://localhost:${FARMER_REGISTRY_UI_PORT}/*##http://localhost:${NSR_REGISTRY_UI_PORT}/*##http://localhost:${VSSS_REGISTRY_UI_PORT}/*##http://localhost:${IAM_STAFF_PORT}/auth/callback"
@@ -303,83 +335,93 @@ ensure_client "iam-staff-portal" \
   -s 'webOrigins=["+"]' \
   -s "attributes=${IAM_CLIENT_ATTRIBUTES}"
 
-ensure_client "nsr-registry-staff-portal" \
-  -s enabled=true \
-  -s publicClient=true \
-  -s standardFlowEnabled=true \
-  -s directAccessGrantsEnabled=true \
-  -s 'redirectUris=["http://localhost:'"${NSR_REGISTRY_UI_PORT}"'/*"]' \
-  -s 'webOrigins=["http://localhost:'"${NSR_REGISTRY_UI_PORT}"'"]'
+ensure_registry_staff_client() {
+  local client_id="$1"
+  local ui_port="$2"
+  ensure_client "${client_id}" \
+    -s enabled=true \
+    -s publicClient=true \
+    -s standardFlowEnabled=true \
+    -s directAccessGrantsEnabled=true \
+    -s 'redirectUris=["http://localhost:'"${ui_port}"'/*"]' \
+    -s 'webOrigins=["http://localhost:'"${ui_port}"'"]'
+}
 
-ensure_client "farmer-registry-staff-portal" \
-  -s enabled=true \
-  -s publicClient=true \
-  -s standardFlowEnabled=true \
-  -s directAccessGrantsEnabled=true \
-  -s 'redirectUris=["http://localhost:'"${FARMER_REGISTRY_UI_PORT}"'/*"]' \
-  -s 'webOrigins=["http://localhost:'"${FARMER_REGISTRY_UI_PORT}"'"]'
+# shellcheck disable=SC2207
+REGISTRY_CLIENTS_TO_ENSURE=( $(keycloak_registry_clients) )
+for client in "${REGISTRY_CLIENTS_TO_ENSURE[@]}"; do
+  case "$client" in
+    nsr-registry-staff-portal)
+      ensure_registry_staff_client "$client" "${NSR_REGISTRY_UI_PORT}" ;;
+    farmer-registry-staff-portal)
+      ensure_registry_staff_client "$client" "${FARMER_REGISTRY_UI_PORT}" ;;
+    vsss-registry-staff-portal)
+      ensure_registry_staff_client "$client" "${VSSS_REGISTRY_UI_PORT}" ;;
+    *)
+      echo "[keycloak-init] Unknown registry client '${client}' — creating with UI :${VSSS_REGISTRY_UI_PORT}" >&2
+      ensure_registry_staff_client "$client" "${VSSS_REGISTRY_UI_PORT}" ;;
+  esac
+done
 
-ensure_client "vsss-registry-staff-portal" \
-  -s enabled=true \
-  -s publicClient=true \
-  -s standardFlowEnabled=true \
-  -s directAccessGrantsEnabled=true \
-  -s 'redirectUris=["http://localhost:'"${VSSS_REGISTRY_UI_PORT}"'/*"]' \
-  -s 'webOrigins=["http://localhost:'"${VSSS_REGISTRY_UI_PORT}"'"]'
+if [[ "$FOCUSED_ENSURE" -eq 0 ]]; then
+  ensure_client "g2p-bridge" \
+    -s enabled=true \
+    -s publicClient=false \
+    -s secret=dev-g2p-bridge-secret \
+    -s serviceAccountsEnabled=true \
+    -s standardFlowEnabled=false \
+    -s directAccessGrantsEnabled=true \
+    -s 'redirectUris=["http://localhost:'"${G2P_BRIDGE_API_PORT}"'/*"]' \
+    -s 'webOrigins=["+"]'
 
-ensure_client "g2p-bridge" \
-  -s enabled=true \
-  -s publicClient=false \
-  -s secret=dev-g2p-bridge-secret \
-  -s serviceAccountsEnabled=true \
-  -s standardFlowEnabled=false \
-  -s directAccessGrantsEnabled=true \
-  -s 'redirectUris=["http://localhost:'"${G2P_BRIDGE_API_PORT}"'/*"]' \
-  -s 'webOrigins=["+"]'
+  ensure_client "spar-mapper" \
+    -s enabled=true \
+    -s publicClient=false \
+    -s secret=dev-spar-mapper-secret \
+    -s serviceAccountsEnabled=true \
+    -s standardFlowEnabled=false \
+    -s directAccessGrantsEnabled=true \
+    -s 'redirectUris=["http://localhost:'"${SPAR_MAPPER_API_PORT}"'/*"]' \
+    -s 'webOrigins=["+"]'
 
-ensure_client "spar-mapper" \
-  -s enabled=true \
-  -s publicClient=false \
-  -s secret=dev-spar-mapper-secret \
-  -s serviceAccountsEnabled=true \
-  -s standardFlowEnabled=false \
-  -s directAccessGrantsEnabled=true \
-  -s 'redirectUris=["http://localhost:'"${SPAR_MAPPER_API_PORT}"'/*"]' \
-  -s 'webOrigins=["+"]'
+  ensure_client "spar-bene-portal" \
+    -s enabled=true \
+    -s publicClient=true \
+    -s standardFlowEnabled=true \
+    -s directAccessGrantsEnabled=true \
+    -s 'redirectUris=["http://localhost:'"${SPAR_BENE_API_PORT}"'/*"]' \
+    -s 'webOrigins=["+"]'
 
-ensure_client "spar-bene-portal" \
-  -s enabled=true \
-  -s publicClient=true \
-  -s standardFlowEnabled=true \
-  -s directAccessGrantsEnabled=true \
-  -s 'redirectUris=["http://localhost:'"${SPAR_BENE_API_PORT}"'/*"]' \
-  -s 'webOrigins=["+"]'
+  ensure_client "openg2p-pbms-local" \
+    -s enabled=true \
+    -s publicClient=true \
+    -s standardFlowEnabled=true \
+    -s directAccessGrantsEnabled=true \
+    -s 'redirectUris=["http://localhost:'"${PBMS_HTTP_PORT}"'/*"]' \
+    -s 'webOrigins=["http://localhost:'"${PBMS_HTTP_PORT}"'"]'
 
-ensure_client "openg2p-pbms-local" \
-  -s enabled=true \
-  -s publicClient=true \
-  -s standardFlowEnabled=true \
-  -s directAccessGrantsEnabled=true \
-  -s 'redirectUris=["http://localhost:'"${PBMS_HTTP_PORT}"'/*"]' \
-  -s 'webOrigins=["http://localhost:'"${PBMS_HTTP_PORT}"'"]'
-
-ensure_awe_clients
+  ensure_awe_clients
+fi
 
 for role in "${REGISTRY_STAFF_CLIENT_ROLES[@]}"; do
-  ensure_client_role "nsr-registry-staff-portal" "${role}"
-  ensure_client_role "farmer-registry-staff-portal" "${role}"
-  ensure_client_role "vsss-registry-staff-portal" "${role}"
+  for client in "${REGISTRY_CLIENTS_TO_ENSURE[@]}"; do
+    ensure_client_role "${client}" "${role}"
+  done
 done
 
 ensure_dev_user
-ensure_awe_approver_users
 
-if [[ -f /keycloak-ensure-extension-clients.sh ]]; then
-  OPENG2P_WORKSPACE="${OPENG2P_WORKSPACE:-/workspace}" \
-    bash /keycloak-ensure-extension-clients.sh || true
+if [[ "$FOCUSED_ENSURE" -eq 0 ]]; then
+  ensure_awe_approver_users
+  if [[ -f /keycloak-ensure-extension-clients.sh ]]; then
+    OPENG2P_WORKSPACE="${OPENG2P_WORKSPACE:-/workspace}" \
+      bash /keycloak-ensure-extension-clients.sh || true
+  fi
 fi
 
 echo "[keycloak-init] Done. Realm: ${KEYCLOAK_URL}/realms/${KEYCLOAK_REALM}"
 echo "[keycloak-init] Dev login: ${KEYCLOAK_DEV_USER} / ${KEYCLOAK_DEV_PASSWORD}"
-echo "[keycloak-init] AWE Stage 1 approver: alex.carter / ${KEYCLOAK_AWE_APPROVER_PASSWORD}"
-echo "[keycloak-init] AWE Stage 2 approver: nina.patel / ${KEYCLOAK_AWE_APPROVER_PASSWORD}"
+if [[ "$FOCUSED_ENSURE" -eq 0 ]]; then
+  echo "[keycloak-init] AWE Stage 1 approver: alex.carter / ${KEYCLOAK_AWE_APPROVER_PASSWORD}"
+  echo "[keycloak-init] AWE Stage 2 approver: nina.patel / ${KEYCLOAK_AWE_APPROVER_PASSWORD}"
+fi

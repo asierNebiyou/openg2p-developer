@@ -80,6 +80,25 @@ Login (auth on): private window, use **`localhost`** (not `127.0.0.1`):
 
 Bare `/api/login` without `redirect_uri` defaults to `/`, so after Keycloak IAM sends you to `:8020` with a JSON error. Do **not** sed-patch the UI image and restart — recreate loses that. Always pass `redirect_uri` (or use a staff-ui build that defaults to `REDIRECT_URL` / request origin).
 
+If `/api/me` is **200** but `/api/permissions` is **401**, Keycloak/IAM never got VSSS roles (init skipped or timed out). Re-run:
+
+```bash
+EXT=vsss make ext-registry-up
+# re-applies Keycloak roles for vsss-registry-staff-portal + IAM app row
+# even when staff/partner /ping are already green
+```
+
+Or manually:
+
+```bash
+KEYCLOAK_ENSURE_REGISTRY_CLIENTS=vsss-registry-staff-portal \
+  bash -c 'source scripts/lib/docker-registry.sh
+           docker_registry_resolve_compose; docker_registry_compose_files
+           docker_registry_ensure_variant_auth vsss'
+```
+
+Native-only helper (needs iam-service checkout + venv): `scripts/iam-ensure-registry-variant-applications.sh` — not required for Docker `ext-up`.
+
 Already healthy → script is a no-op. Force rebuild:
 
 ```bash

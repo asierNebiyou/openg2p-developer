@@ -156,7 +156,7 @@ services:
     restart: unless-stopped
 
   keycloak-init:
-    profiles: [infra, commons, pbms, farmer-registry, nsr-registry, farmer-registry-seed, nsr-registry-seed, bridge, spar, full]
+    profiles: [infra, commons, pbms, farmer-registry, nsr-registry, vsss-registry, farmer-registry-seed, nsr-registry-seed, vsss-registry-seed, bridge, spar, full]
     image: quay.io/keycloak/keycloak:26.0
     platform: linux/amd64
     container_name: openg2p-keycloak-init
@@ -174,9 +174,12 @@ services:
       KEYCLOAK_DEV_USER: ${KEYCLOAK_DEV_USER:-staff}
       KEYCLOAK_DEV_PASSWORD: ${KEYCLOAK_DEV_PASSWORD:-staff}
       KEYCLOAK_AWE_APPROVER_PASSWORD: ${KEYCLOAK_AWE_APPROVER_PASSWORD:-pass}
+      # When set (e.g. vsss-registry-staff-portal), only ensure that client + roles.
+      KEYCLOAK_ENSURE_REGISTRY_CLIENTS: ${KEYCLOAK_ENSURE_REGISTRY_CLIENTS:-}
       IAM_STAFF_PORT: ${IAM_STAFF_PORT:-8020}
       FARMER_REGISTRY_UI_PORT: ${FARMER_REGISTRY_UI_PORT:-3001}
       NSR_REGISTRY_UI_PORT: ${NSR_REGISTRY_UI_PORT:-3002}
+      VSSS_REGISTRY_UI_PORT: ${VSSS_REGISTRY_UI_PORT:-3020}
       STAFF_PORTAL_UI_PORT: ${STAFF_PORTAL_UI_PORT:-3000}
       PBMS_HTTP_PORT: ${PBMS_HTTP_PORT:-8069}
       G2P_BRIDGE_API_PORT: ${G2P_BRIDGE_API_PORT:-8002}

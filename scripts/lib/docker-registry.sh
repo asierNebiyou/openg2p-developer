@@ -279,11 +279,18 @@ docker_registry_container_publishes() {
 
 # Run keycloak-init once, with a hard timeout. A wedged kcadm (no log after
 # "User already exists") previously blocked docker-*-up for 20+ minutes.
+# Optional: KEYCLOAK_ENSURE_REGISTRY_CLIENTS=vsss-registry-staff-portal for a
+# focused client+roles pass (skips bridge/spar/AWE seed work).
 docker_registry_run_keycloak_init() {
   local timeout_s="${KEYCLOAK_INIT_TIMEOUT_SECS:-600}"
+  if [[ -n "${KEYCLOAK_ENSURE_REGISTRY_CLIENTS:-}" ]]; then
+    timeout_s="${KEYCLOAK_INIT_TIMEOUT_SECS:-300}"
+  fi
   docker rm -f openg2p-keycloak-init >/dev/null 2>&1 || true
-  echo "  Running keycloak-init (timeout ${timeout_s}s) ..."
+  echo "  Running keycloak-init (timeout ${timeout_s}s${KEYCLOAK_ENSURE_REGISTRY_CLIENTS:+; ensure ${KEYCLOAK_ENSURE_REGISTRY_CLIENTS}}) ..."
   # Always background + poll so macOS (no GNU timeout) and Linux behave the same.
+  # Export ensure filter into compose (.env substitution for the service).
+  KEYCLOAK_ENSURE_REGISTRY_CLIENTS="${KEYCLOAK_ENSURE_REGISTRY_CLIENTS:-}" \
   docker_registry_compose -f compose/docker-compose.infra.yml --profile infra \
     up keycloak-init --abort-on-container-exit --pull missing &
   local pid=$!
@@ -305,22 +312,65 @@ docker_registry_run_keycloak_init() {
   docker rm -f openg2p-keycloak-init >/dev/null 2>&1 || true
 }
 
-# True when the staff OIDC client exists (init already did the important work).
-docker_registry_keycloak_staff_client_ready() {
-  local token
-  token="$(
-    curl -sf -X POST "http://localhost:${KEYCLOAK_PORT}/realms/master/protocol/openid-connect/token" \
-      -d "client_id=admin-cli" \
-      -d "username=${KEYCLOAK_ADMIN:-admin}" \
-      -d "password=${KEYCLOAK_ADMIN_PASSWORD:-admin}" \
-      -d "grant_type=password" \
-      | python3 -c 'import sys,json; print(json.load(sys.stdin).get("access_token",""))' 2>/dev/null || true
-  )"
+# Admin token for Keycloak checks (empty on failure).
+docker_registry_keycloak_admin_token() {
+  curl -sf -X POST "http://localhost:${KEYCLOAK_PORT}/realms/master/protocol/openid-connect/token" \
+    -d "client_id=admin-cli" \
+    -d "username=${KEYCLOAK_ADMIN:-admin}" \
+    -d "password=${KEYCLOAK_ADMIN_PASSWORD:-admin}" \
+    -d "grant_type=password" \
+    | python3 -c 'import sys,json; print(json.load(sys.stdin).get("access_token",""))' 2>/dev/null || true
+}
+
+# True when the given OIDC clientId exists in the staff realm.
+docker_registry_keycloak_client_ready() {
+  local client_id="$1"
+  local token realm
+  token="$(docker_registry_keycloak_admin_token)"
   [[ -n "${token}" ]] || return 1
-  local realm="${KEYCLOAK_REALM:-staff}"
+  realm="${KEYCLOAK_REALM:-staff}"
   curl -sf -H "Authorization: Bearer ${token}" \
-    "http://localhost:${KEYCLOAK_PORT}/admin/realms/${realm}/clients?clientId=iam-staff-portal&max=1" \
+    "http://localhost:${KEYCLOAK_PORT}/admin/realms/${realm}/clients?clientId=${client_id}&max=1" \
     | python3 -c 'import sys,json; raise SystemExit(0 if json.load(sys.stdin) else 1)' 2>/dev/null
+}
+
+# True when the IAM SSO client exists (init already did the important work).
+docker_registry_keycloak_staff_client_ready() {
+  docker_registry_keycloak_client_ready "iam-staff-portal"
+}
+
+# Ensure Keycloak client + staff roles and IAM application row for one variant.
+# Safe to re-run when APIs are already healthy (ext-registry-up early path).
+docker_registry_ensure_variant_auth() {
+  local variant="$1"
+  local profile seed_profile staff_port partner_port ui_port label seed_service mnemonic master_data_port
+  docker_registry_variant_meta "$variant"
+
+  echo "Ensuring Keycloak + IAM login wiring for ${label} (${mnemonic}) ..."
+  if ! docker_registry_keycloak_client_ready "iam-staff-portal" \
+     || ! docker_registry_keycloak_client_ready "${mnemonic}"; then
+    echo "  Keycloak client missing for ${mnemonic} — running focused keycloak-init ..."
+    KEYCLOAK_ENSURE_REGISTRY_CLIENTS="${mnemonic}" docker_registry_run_keycloak_init
+  else
+    # Client can exist while staff still lacks roles (init timed out / was skipped).
+    echo "  Keycloak clients present — re-applying ${mnemonic} roles on staff ..."
+    KEYCLOAK_ENSURE_REGISTRY_CLIENTS="${mnemonic}" docker_registry_run_keycloak_init
+  fi
+
+  local variants_json
+  variants_json="$(
+    python3 - <<PY
+import json
+print(json.dumps([
+  {"mnemonic": "${mnemonic}", "url": "http://localhost:${ui_port}"},
+]))
+PY
+  )"
+  docker_registry_register_iam_apps "${variants_json}" || {
+    echo "  WARN: IAM app registration for ${mnemonic} failed" >&2
+    return 1
+  }
+  echo "  Login wiring ready for ${mnemonic}."
 }
 
 docker_registry_start_infra() {
@@ -505,19 +555,26 @@ docker_registry_seed_variant() {
 }
 
 # Ensure infra/commons are running without tearing them down (no --force-recreate).
+# Optional arg: registry Keycloak client id / IAM mnemonic (e.g. vsss-registry-staff-portal).
+# When set, do not skip keycloak-init merely because iam-staff-portal exists — that
+# left VSSS (and other late clients) without roles after a timed-out or skipped init.
 docker_registry_ensure_infra_commons() {
+  local required_client="${1:-}"
   echo "Ensuring infra is up (no recreate) ..."
   docker_registry_compose "${COMPOSE_FILES[@]}" --profile infra --profile with-redis \
     up -d --remove-orphans --pull missing
   bash "${ROOT_DIR}/scripts/infra-wait.sh"
-  # Skip keycloak-init when iam-staff-portal already exists (typical continue /
-  # resume after a hung init that already created clients + the staff user).
   docker rm -f openg2p-keycloak-init >/dev/null 2>&1 || true
-  if docker_registry_keycloak_staff_client_ready; then
-    echo "  Keycloak client iam-staff-portal present; skipping keycloak-init."
+  if docker_registry_keycloak_staff_client_ready \
+     && { [[ -z "${required_client}" ]] || docker_registry_keycloak_client_ready "${required_client}"; }; then
+    echo "  Keycloak iam-staff-portal${required_client:+ + ${required_client}} present; skipping full keycloak-init."
   else
-    echo "  Keycloak staff clients missing or incomplete; running keycloak-init ..."
-    docker_registry_run_keycloak_init
+    echo "  Keycloak clients missing or incomplete${required_client:+ (need ${required_client})}; running keycloak-init ..."
+    if [[ -n "${required_client}" ]]; then
+      KEYCLOAK_ENSURE_REGISTRY_CLIENTS="${required_client}" docker_registry_run_keycloak_init
+    else
+      docker_registry_run_keycloak_init
+    fi
   fi
 
   echo "Ensuring commons (IAM + AWE + Staff Portal hub) are up (no recreate) ..."
@@ -562,7 +619,8 @@ docker_registry_continue_variant() {
   export USE_EXTERNAL_REDIS=false
 
   docker_registry_ensure_variant_images "$variant"
-  docker_registry_ensure_infra_commons
+  docker_registry_variant_meta "$variant"
+  docker_registry_ensure_infra_commons "${mnemonic}"
 
   # Re-resolve ports after env sync / generate
   docker_registry_variant_meta "$variant"
@@ -587,16 +645,7 @@ docker_registry_continue_variant() {
   docker_registry_wait_http "http://localhost:${master_data_port}/ping" "Master Data API" 90
   docker_registry_wait_http "http://localhost:${staff_port}/ping" "${label} staff API" 90
 
-  local variants_json
-  variants_json="$(
-    python3 - <<PY
-import json
-print(json.dumps([
-  {"mnemonic": "${mnemonic}", "url": "http://localhost:${ui_port}"},
-]))
-PY
-  )"
-  docker_registry_register_iam_apps "${variants_json}"
+  docker_registry_ensure_variant_auth "$variant"
   docker_registry_seed_variant "$seed_profile" "$seed_service" "$label"
   docker_registry_print_urls "$label" "$ui_port" "$staff_port" "$partner_port" "$master_data_port"
 }
@@ -659,16 +708,7 @@ docker_registry_up_variant() {
   docker_registry_wait_http "http://localhost:${master_data_port}/ping" "Master Data API" 90
   docker_registry_wait_http "http://localhost:${staff_port}/ping" "${label} staff API" 90
 
-  local variants_json
-  variants_json="$(
-    python3 - <<PY
-import json
-print(json.dumps([
-  {"mnemonic": "${mnemonic}", "url": "http://localhost:${ui_port}"},
-]))
-PY
-  )"
-  docker_registry_register_iam_apps "${variants_json}"
+  docker_registry_ensure_variant_auth "$variant"
   docker_registry_seed_variant "$seed_profile" "$seed_service" "$label"
   docker_registry_print_urls "$label" "$ui_port" "$staff_port" "$partner_port" "$master_data_port"
 }
