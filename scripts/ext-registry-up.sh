@@ -18,7 +18,9 @@ source "${ROOT_DIR}/scripts/lib/ext-stack.sh"
 ext_stack_resolve "${EXT:-${1:-}}"
 ext_stack_banner
 
-STAFF_URL="http://127.0.0.1:${EXT_STAFF_API_PORT}/docs"
+# Probe /ping (same as the Compose healthcheck). /docs can lag or 404 while
+# the process is already healthy — that used to fail ext-up with partner up.
+STAFF_URL="http://127.0.0.1:${EXT_STAFF_API_PORT}/ping"
 PARTNER_URL="http://127.0.0.1:${EXT_PARTNER_API_PORT}/ping"
 
 if [[ "${FORCE_RECREATE:-0}" != "1" ]] \
@@ -54,18 +56,25 @@ fi
 
 echo "==> Waiting for the registry APIs ..."
 fail=0
-ext_stack_wait_http "$STAFF_URL" 200 60 || { echo "FAIL staff API ${STAFF_URL}" >&2; fail=1; }
-ext_stack_wait_http "$PARTNER_URL" 200 60 || { echo "FAIL partner API ${PARTNER_URL}" >&2; fail=1; }
+ext_stack_wait_http "$STAFF_URL" 200 90 || { echo "FAIL staff API ${STAFF_URL}" >&2; fail=1; }
+ext_stack_wait_http "$PARTNER_URL" 200 90 || { echo "FAIL partner API ${PARTNER_URL}" >&2; fail=1; }
 
 if [[ "$fail" -ne 0 ]]; then
-  echo "SR did not come up. Logs: docker logs openg2p-${EXT_TOKEN}-registry-staff-api, or ${ROOT_DIR}/generated/run/" >&2
+  echo "SR did not come up." >&2
+  echo "Partner can be up while staff is not: staff depends on IAM + AWE + master-data." >&2
+  echo "Check:" >&2
+  echo "  docker ps -a --filter name=openg2p --format '{{.Names}} {{.Status}}' | grep -E 'vsss-registry-staff-api|iam-staff|awe|vsss-master|postgres'" >&2
+  echo "  docker logs --tail 80 openg2p-${EXT_TOKEN}-registry-staff-api" >&2
+  echo "  docker logs --tail 40 openg2p-iam-staff-api" >&2
+  echo "  docker logs --tail 40 openg2p-awe" >&2
+  echo "  docker logs --tail 40 openg2p-${EXT_TOKEN}-master-data-api" >&2
   exit 1
 fi
 
 echo
 echo "SR is up."
-echo "  Staff API   http://127.0.0.1:${EXT_STAFF_API_PORT}/docs"
-echo "  Partner API http://127.0.0.1:${EXT_PARTNER_API_PORT}/docs"
+echo "  Staff API   http://127.0.0.1:${EXT_STAFF_API_PORT}/ping  (docs: /docs)"
+echo "  Partner API http://127.0.0.1:${EXT_PARTNER_API_PORT}/ping"
 echo "  Staff UI    http://127.0.0.1:${EXT_UI_PORT}"
 echo "Next (either order, both independent):"
 echo "  EXT=${EXT_TOKEN} make ext-pbms-up"

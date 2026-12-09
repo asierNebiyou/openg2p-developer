@@ -31,10 +31,10 @@ ext_stack_banner
 
 # ---------------------------------------------------------------- 1. registry
 section "Registry (SR)"
-if ext_stack_http_ok "http://127.0.0.1:${EXT_STAFF_API_PORT}/docs" 200; then
+if ext_stack_http_ok "http://127.0.0.1:${EXT_STAFF_API_PORT}/ping" 200; then
   ok "staff API      :${EXT_STAFF_API_PORT}"
 else
-  bad "staff API      :${EXT_STAFF_API_PORT} is not answering"
+  bad "staff API      :${EXT_STAFF_API_PORT} is not answering (/ping)"
 fi
 if ext_stack_http_ok "http://127.0.0.1:${EXT_PARTNER_API_PORT}/ping" 200; then
   ok "partner API    :${EXT_PARTNER_API_PORT}"

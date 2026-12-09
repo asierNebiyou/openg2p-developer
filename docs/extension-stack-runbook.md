@@ -68,9 +68,26 @@ What you get: staff API, partner API, Celery, staff UI, master-data, infra as ne
 
 | Check | URL / expect |
 |---|---|
-| Staff UI | http://127.0.0.1:3020 |
-| Staff API docs | http://127.0.0.1:8021/docs |
+| Staff UI | http://localhost:3020 (use `localhost`, not `127.0.0.1`, for login cookies) |
+| Staff API docs | http://127.0.0.1:8021/docs (or the port in `.env` `VSSS_REGISTRY_STAFF_API_PORT`) |
 | Partner ping | http://127.0.0.1:8022/ping → 200 |
+
+Login (auth on): private window →
+`http://localhost:3020/api/login?redirect_uri=http%3A%2F%2Flocalhost%3A3020%2F`
+→ Keycloak `staff` / `staff`. Do **not** refresh `/auth/callback`.
+
+If bare `/api/login` lands on `:8020` with JSON error, the UI defaulted `redirect_uri=/` (IAM then redirects to itself). Patch the running UI image:
+
+```bash
+docker exec -u root openg2p-vsss-registry-staff-ui sh -c '
+  f=/app/.next/server/app/api/login/route.js
+  cp -a "$f" "$f.bak"
+  sed -i "s/searchParams.get(\"redirect_uri\")||\"\/\"/searchParams.get(\"redirect_uri\")||process.env.REDIRECT_URL||\"http:\/\/localhost:3020\/\"/g" "$f"
+'
+docker restart openg2p-vsss-registry-staff-ui
+```
+
+Then use the login URL above again.
 
 Already healthy → script is a no-op. Force rebuild:
 
