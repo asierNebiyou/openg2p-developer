@@ -98,7 +98,19 @@ fi
 # declares `ARG RP_VERSION=<pin>`; only override it deliberately. Taking the
 # default from the Dockerfile keeps this script from silently disagreeing with
 # the VSSS repo's own pin (and with its Helm chart, which CI checks in lockstep).
-RP_VERSION="${RP_VERSION:-${REGISTRY_PLATFORM_VERSION:-}}"
+# Deliberately NOT falling back to REGISTRY_PLATFORM_VERSION. That is the
+# developer-env default for the platform images this stack PULLS (the staff UI
+# among them); it is not the extension's build pin. Using it here did exactly
+# what the paragraph above warns against: the VSSS Dockerfiles pin
+# ARG RP_VERSION=1.2.3-rc.728 and the Helm chart agrees (CI checks the two in
+# lockstep), but .env still said 1.2.2-rc.557, so every build silently extended
+# rc.557 and the repo's own pin never took effect. On a clean machine it also
+# turned a cached-image build into a network fetch:
+#   ERROR: failed to solve: ... openg2p/openg2p-registry-partner-api:1.2.2-rc.557
+#   failed to authorize: ... dial tcp: lookup auth.docker.io: i/o timeout
+# because rc.728 was present locally and rc.557 was not.
+# Only an explicit RP_VERSION in the environment overrides the repo now.
+RP_VERSION="${RP_VERSION:-}"
 
 echo "============================================="
 echo " Building VSSS Docker images"
