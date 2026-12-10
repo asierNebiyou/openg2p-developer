@@ -517,6 +517,36 @@ docker_registry_seed_variant() {
   local seed_profile="$1"
   local seed_service="$2"
   local label="$3"
+
+  # The platform db-seed loader reads individuals/households straight out of
+  # the openg2p-data country pack and indexes fixed keys
+  # (internal_record_id, functional_record_id). The packs and the loader have
+  # drifted: packs/ETH/samples/individuals.json still uses individual_id, so
+  # the load dies with
+  #     KeyError: 'internal_record_id'
+  # Only the farmer variant has bridging scripts for this
+  # (openg2p-data-demography-to-farmer-csv.py + ...-remap-farmer-seed-data.py);
+  # every other variant hands the pack to the loader untouched. Since
+  # LOAD_SAMPLE_DATA defaults to TRUE on this path, that meant a loud Python
+  # traceback in the middle of an otherwise good bring-up, for sample rows that
+  # were never going to load.
+  #
+  # Check the pack before asking for it, and say exactly why it is skipped.
+  if [[ "${LOAD_SAMPLE_DATA}" == "true" ]]; then
+    local _pack _samples
+    _pack="${SAMPLE_COUNTRY_PACK:-${COUNTRY_PACK:-ETH}}"
+    _samples="${OPENG2P_DATA_DIR:-${ROOT_DIR}/../openg2p-workspace/openg2p-data}/packs/${_pack}/samples/individuals.json"
+    if [[ ! -f "$_samples" ]]; then
+      echo "Sample data: skipping — no samples in country pack '${_pack}' (${_samples} not found)."
+      LOAD_SAMPLE_DATA=false
+    elif ! grep -q '"internal_record_id"' "$_samples" 2>/dev/null; then
+      echo "Sample data: skipping — pack '${_pack}' predates the db-seed loader"
+      echo "             (its individuals.json has no internal_record_id, so the load would"
+      echo "             fail with KeyError). Set LOAD_SAMPLE_DATA=true to attempt it anyway."
+      LOAD_SAMPLE_DATA=false
+    fi
+  fi
+
   echo "Seeding ${label} (LOAD_SAMPLE_DATA=${LOAD_SAMPLE_DATA}) ..."
 
   # The AWE tables, callback_secret included, are created by the AWE service
