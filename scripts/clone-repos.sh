@@ -26,6 +26,12 @@ NSR_REF="${NSR_REF:-1.1}"
 # (RP_VERSION 1.2.2-rc.509, extension 1.0.0, no amd64 FROM pin), which does not
 # work against the rc.557 platform pin this repo ships.
 VSSS_REF="${VSSS_REF:-feat/vsss-1.2-inverted-build}"
+# The custom-extension slot. Override VSSS_REPO_URL to stand the stack up from
+# a different extension repo (a fork, or another registry entirely) without
+# editing this file. The checkout keeps the directory name below, so whatever
+# is cloned must carry its own .openg2p-extension.yaml -- that manifest, not
+# the repo name, decides the variant, databases, ports and Keycloak client.
+VSSS_REPO_URL="${VSSS_REPO_URL:-https://github.com/asierNebiyou/openg2p-registry-vsss-extensions.git}"
 G2P_BRIDGE_REF="${G2P_BRIDGE_REF:-develop}"
 SPAR_REF="${SPAR_REF:-develop}"
 AWE_REF="${AWE_REF:-develop}"
@@ -121,7 +127,7 @@ clone_repo_key() {
       clone_repo "National Social Registry" "https://gitlab.com/openg2p/registry/national-social-registry.git" "$NSR_REF" "national-social-registry"
       ;;
     village_social_security_registry)
-      clone_repo "Village Social Security System" "https://github.com/asierNebiyou/openg2p-registry-vsss-extensions.git" "$VSSS_REF" "village-social-security-registry"
+      clone_repo "Village Social Security System" "$VSSS_REPO_URL" "$VSSS_REF" "village-social-security-registry"
       ;;
     g2p_bridge)
       clone_repo "G2P Bridge" "https://github.com/OpenG2P/g2p-bridge.git" "$G2P_BRIDGE_REF" "g2p-bridge"

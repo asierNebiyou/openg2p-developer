@@ -404,6 +404,77 @@ EXT=myreg make ext-up
 
 ---
 
+## Swapping in a different extension repo
+
+The stack does not hardcode which extension it runs. `.openg2p-extension.yaml`
+in the checkout is the contract: it decides the variant slug, the databases,
+the ports, the worker queue and the Keycloak client. The repo name does not.
+
+Extensions are found by looking for `workspace/<name>/.openg2p-extension.yaml`
+first, then by scanning every manifest for a matching `variant:` key.
+
+### Replacing the extension in place
+
+To stand the stack up from a different repo in the same slot:
+
+```bash
+VSSS_REPO_URL=https://github.com/<org>/<repo>.git VSSS_REF=<branch> PROFILE=village-social-security-registry make clone
+```
+
+`clone` skips a checkout that already exists, so to pull a *different* repo
+into the same slot, remove the old one first:
+
+```bash
+rm -rf ../openg2p-workspace/village-social-security-registry
+```
+
+Then rebuild the registry side:
+
+```bash
+EXT=vsss make ext-registry-up
+```
+
+Two things to check before you do this:
+
+**The manifest must declare a distinct identity if you want it to coexist.**
+A fork usually ships a byte-identical `.openg2p-extension.yaml`, still naming
+`variant: vsss`, `vsss_registry_db` and ports 8021/3020. Cloning it alongside
+the original gives you two manifests claiming the same variant — the lookup
+scan returns whichever the glob reaches first — and the stack drives the same
+databases and ports as before. If the new repo is genuinely a different
+registry, change these in its manifest first:
+
+| Field | Must be unique per extension |
+|---|---|
+| `variant`, `variant_token` | yes — this is the `EXT=` slug |
+| `registry_db`, `master_data_db` | yes — otherwise it shares data |
+| `staff_api_port`, `ui_port` | yes — otherwise the ports clash |
+| `keycloak_client_id`, `ui_app_mnemonic` | yes — otherwise logins collide |
+| `worker_queue` | yes — otherwise Celery tasks cross over |
+
+**Replacing in place reuses the existing databases.** The registry DB is keyed
+off `registry_db` in the manifest, so an extension reusing the same value
+inherits whatever is already there, including register records from the
+previous extension. To start clean:
+
+```bash
+EXT=vsss make ext-down
+RESET_DBS=1 make docker-vsss-continue
+```
+
+### Running a second extension alongside
+
+Give the new checkout its own manifest identity (table above), clone it under
+its own directory name, then drive it with its own slug:
+
+```bash
+EXT=<new-variant> make ext-registry-up
+EXT=<new-variant> bash scripts/ext-verify.sh
+```
+
+`keycloak_init.py` reads every workspace manifest, so the new extension's
+Keycloak client and roles are provisioned automatically on the next run.
+
 ## Known issues on a local stack
 
 ### The PBMS app is missing from the Odoo apps menu
