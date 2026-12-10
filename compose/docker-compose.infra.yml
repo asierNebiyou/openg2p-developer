@@ -157,7 +157,14 @@ services:
 
   keycloak-init:
     profiles: [infra, commons, pbms, farmer-registry, nsr-registry, vsss-registry, farmer-registry-seed, nsr-registry-seed, vsss-registry-seed, bridge, spar, full]
-    image: quay.io/keycloak/keycloak:26.0
+    # python:3.11-slim, NOT the Keycloak image. The old init shelled out to
+    # kcadm.sh, which starts a fresh JVM per operation (~1.55s measured) and
+    # has no batch mode — a full init issues ~220 of them, so a new Keycloak
+    # volume cost ~6 minutes before anything else could come up. keycloak_init.py
+    # does the same work over the Admin REST API with one bearer token and
+    # batched role assignment, in a couple of seconds. It is stdlib-only, so
+    # any python image works; this one is already pulled for other services.
+    image: python:3.11-slim
     platform: linux/amd64
     container_name: openg2p-keycloak-init
     depends_on:
@@ -187,17 +194,14 @@ services:
       SPAR_BENE_API_PORT: ${SPAR_BENE_API_PORT:-8005}
       OPENG2P_WORKSPACE: /workspace
     volumes:
-      - ../scripts/keycloak-init.sh:/keycloak-init.sh:ro
-      - ../scripts/keycloak-ensure-extension-clients.sh:/keycloak-ensure-extension-clients.sh:ro
-      - ../scripts/lib/extension-manifest.sh:/scripts/lib/extension-manifest.sh:ro
-      # extension-manifest.sh sources this and calls workspace_open; without it
-      # the source fails, workspace_open is undefined, and every manifest lookup
-      # resolves against / instead of the workspace — so the extension-client
-      # step finds no .openg2p-extension.yaml and silently does nothing.
-      - ../scripts/lib/workspace-path.sh:/scripts/lib/workspace-path.sh:ro
+      - ../scripts/keycloak_init.py:/keycloak-init.py:ro
+      # The role list stays in its bash file so it has exactly one home;
+      # keycloak_init.py parses REGISTRY_STAFF_CLIENT_ROLES out of it.
       - ../scripts/lib/keycloak-registry-roles.sh:/scripts/lib/keycloak-registry-roles.sh:ro
+      # Custom extension clients are read straight from each
+      # .openg2p-extension.yaml here (keycloak_init.extension_clients).
       - ${OPENG2P_WORKSPACE:-../openg2p-workspace}:/workspace:ro
-    entrypoint: ["/bin/bash", "/keycloak-init.sh"]
+    entrypoint: ["python3", "/keycloak-init.py"]
     restart: "no"
 
 volumes:

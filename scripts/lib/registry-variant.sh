@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Shared helpers for Registry Gen2 domain variants.
 
+# Retry pip on flaky git+https clones (see lib/pip-retry.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pip-retry.sh"
+
 registry_variant_root() {
   echo "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 }

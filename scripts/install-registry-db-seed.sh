@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Retry pip on flaky git+https clones (see lib/pip-retry.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/pip-retry.sh"
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck disable=SC1091
 source "${ROOT_DIR}/scripts/lib/registry-variant.sh"

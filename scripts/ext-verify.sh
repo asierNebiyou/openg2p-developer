@@ -152,6 +152,28 @@ RegistryConnection.parse('${EXT_PBMS_REGISTER}', '${conn}', '${dsn}')
     skip "Odoo modules   could not read ir_module_module"
   fi
 
+  # The PBMS app is unusable if admin holds none of the g2p_pbms groups: Odoo
+  # hides every PBMS menu and the app vanishes from the apps list, even though
+  # the modules all report "installed" above.
+  pbms_groups="$(q "${PBMS_DB_NAME:-pbmsdb}" "SELECT count(*) FROM res_groups_users_rel r
+      JOIN ir_model_data d ON d.res_id = r.gid AND d.model = 'res.groups' AND d.module = 'g2p_pbms'
+      JOIN res_users u ON u.id = r.uid WHERE u.login = '${PBMS_ADMIN_LOGIN:-admin}'" 2>/dev/null)"
+  if [[ "${pbms_groups:-0}" -gt 0 ]]; then
+    ok "PBMS access    admin holds ${pbms_groups} g2p_pbms group(s)"
+  else
+    bad "PBMS access    admin is in no g2p_pbms group - the PBMS app will not appear (run scripts/pbms-grant-admin-groups.sh)"
+  fi
+
+  # One missing addons_path entry makes Odoo 500 on EVERY static asset, so the
+  # web client renders with no icons or fonts while still "working".
+  asset_code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 \
+    "http://127.0.0.1:${PBMS_HTTP_PORT:-8069}/web/static/src/libs/fontawesome/fonts/fontawesome-webfont.woff2?v=4.7.0" || true)"
+  if [[ "$asset_code" == "200" ]]; then
+    ok "Odoo assets    static files serve (200)"
+  else
+    bad "Odoo assets    static files -> ${asset_code}; check addons_path in generated/odoo/pbms-odoo.conf for a directory that does not exist"
+  fi
+
   pgrep -f "openg2p_bg_task_celery_beat_producers.main.celery_app beat" >/dev/null \
     && ok "celery beat    running" || bad "celery beat    not running"
   pgrep -f "bg_task_worker_queue" >/dev/null \
@@ -238,16 +260,25 @@ print(" ".join(f"{k}={v}" for k, v in sorted(counts.items())))
     skip "ingestion runs none yet"
   fi
 
-  # The real proof of ODK -> SR is an intake form submission. The ingestion
-  # pipeline ends there: g2p_register_change_requests only gains a row later,
-  # when a submission is approved into the register, so it stays 0 on a stack
-  # where nobody has approved anything yet.
+  # The first proof of ODK -> SR is an intake form submission. The second is
+  # the submission reaching the register itself: once approved, the register
+  # ingest task copies it into g2p_register_individuals / _households. That is
+  # a DIFFERENT path from g2p_register_change_requests, which only fills when a
+  # person edits an existing record, so it stays 0 on a fresh ODK pipeline and
+  # is not evidence of anything here.
   subs="$(q "${EXT_REGISTRY_DB}" "SELECT count(*) FROM g2p_intake_form_submissions")"
   inds="$(q "${EXT_REGISTRY_DB}" "SELECT count(*) FROM g2p_intake_form_individuals")"
   hhs="$(q "${EXT_REGISTRY_DB}" "SELECT count(*) FROM g2p_intake_form_households")"
-  crs="$(q "${EXT_REGISTRY_DB}" "SELECT count(*) FROM g2p_register_change_requests")"
+  reg_i="$(q "${EXT_REGISTRY_DB}" "SELECT count(*) FROM g2p_register_individuals")"
+  reg_h="$(q "${EXT_REGISTRY_DB}" "SELECT count(*) FROM g2p_register_households")"
+  ingest_failed="$(q "${EXT_REGISTRY_DB}" "SELECT count(*) FROM g2p_intake_form_submissions WHERE register_ingest_process_status = 'FAILED'")"
   if [[ "${subs:-0}" -gt 0 ]]; then
-    ok "ODK -> SR      ${subs} intake submission(s): ${inds:-0} individual, ${hhs:-0} household; ${crs:-0} approved into the register"
+    ok "ODK -> SR      ${subs} intake submission(s): ${inds:-0} individual, ${hhs:-0} household"
+    ok "SR register    ${reg_i:-0} individual, ${reg_h:-0} household record(s) ingested"
+    if [[ "${ingest_failed:-0}" -gt 0 ]]; then
+      fail "register ingest ${ingest_failed} approved submission(s) FAILED to reach the register"
+      echo "      psql \"\$(dsn)\" -c \"SELECT left(register_ingest_process_last_error_code,200) FROM g2p_intake_form_submissions WHERE register_ingest_process_status='FAILED' LIMIT 1\"" >&2
+    fi
   else
     skip "ODK -> SR      no intake submissions in ${EXT_REGISTRY_DB} yet"
   fi

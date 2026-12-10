@@ -18,6 +18,13 @@ ext_stack_root() {
 ext_stack_load_env() {
   local root
   root="$(ext_stack_root)"
+  # Bootstrap .env on a fresh clone. Every ext-* script sources this file, so
+  # `make ext-pbms-up` or `make ext-connector-up` works on its own without
+  # having to run the registry (which creates .env) first.
+  if [[ ! -f "${root}/.env" && -f "${root}/.env.example" ]]; then
+    cp "${root}/.env.example" "${root}/.env"
+    echo "Created .env from .env.example"
+  fi
   if [[ -f "${root}/.env" ]]; then
     set -a
     # shellcheck disable=SC1091

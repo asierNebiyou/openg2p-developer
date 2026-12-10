@@ -3,6 +3,9 @@
 # Paths are always rooted at this repo (PBMS_DEV_ROOT), never at the caller's
 # cwd, so the same script works from any machine and any working directory.
 
+# Retry pip on flaky git+https clones (see lib/pip-retry.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pip-retry.sh"
+
 pbms_odoo_load_env() {
   PBMS_DEV_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
@@ -82,6 +85,26 @@ pbms_odoo_ensure_venv() {
     echo "Creating Odoo virtualenv at ${ODOO_PATH}/venv"
     "${python_bin}" -m venv "${ODOO_PATH}/venv"
   fi
+
+  # A venv can exist with no pip in it. `pip install --upgrade pip` uninstalls
+  # the old pip before installing the new one, so an install interrupted at
+  # that moment (Ctrl-C, a killed CI step, a laptop sleeping) leaves the venv
+  # permanently pip-less, and every later run died with
+  #   scripts/lib/pbms-odoo.sh: line NNN: pip: command not found
+  # which looks like a PATH problem and is not. Put pip back instead.
+  if [[ ! -x "${ODOO_PATH}/venv/bin/pip" ]]; then
+    echo "Repairing ${ODOO_PATH}/venv: pip is missing, bootstrapping it ..."
+    # An interrupted pip leaves half-renamed "~ip" directories behind. pip
+    # refuses to treat them as a real distribution but still warns on every
+    # call, and they can shadow a reinstall, so clear them first.
+    rm -rf "${ODOO_PATH}"/venv/lib/python*/site-packages/~*
+    # ensurepip alone is not enough: when the pip PACKAGE is present but the
+    # bin/pip CONSOLE SCRIPT is not, it reports "already satisfied" and exits
+    # without recreating the script. --force-reinstall rewrites both.
+    "${ODOO_PATH}/venv/bin/python" -m ensurepip --upgrade >/dev/null 2>&1 || true
+    "${ODOO_PATH}/venv/bin/python" -m pip install --force-reinstall --quiet pip \
+      || "${python_bin}" -m venv --upgrade-deps "${ODOO_PATH}/venv"
+  fi
 }
 
 pbms_odoo_reconcile_python_deps() {
@@ -115,7 +138,7 @@ pbms_odoo_install_python_deps() {
   source "${ODOO_PATH}/venv/bin/activate"
 
   echo "Installing Odoo core Python dependencies ..."
-  pip install --upgrade pip wheel
+  python -m pip install --upgrade pip wheel
   pip install -r "${ODOO_PATH}/requirements.txt"
 
   # Match PBMS Docker image behaviour: pip install every requirements.txt under

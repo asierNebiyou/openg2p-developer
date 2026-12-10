@@ -406,6 +406,85 @@ EXT=myreg make ext-up
 
 ## Known issues on a local stack
 
+### The PBMS app is missing from the Odoo apps menu
+
+You log in to Odoo at `:8069` as `admin`, every PBMS module reports
+`installed`, and the apps menu shows Discuss, Contacts, Settings — but no PBMS.
+
+Installing `g2p_pbms` does not grant anyone the right to *use* it. Every PBMS
+menu is gated behind `g2p_pbms` application groups (Program Super
+Administration, `program_viewer` / `program_editor`, the Enrolment and
+Disbursement stage groups), and Odoo hides a parent menu when the user cannot
+reach any of its children. Being in Settings/Administrator does not help —
+these are ordinary application groups, not system ones.
+
+`ext-pbms-up.sh` now grants them. To fix an existing database:
+
+```bash
+bash scripts/pbms-grant-admin-groups.sh
+```
+
+Odoo caches the menu tree per worker, so restart Odoo (or `make pbms-run`
+again) afterwards — a browser refresh alone will not show the app.
+`ext-verify` checks this as `PBMS access`.
+
+### Odoo renders with no icons or fonts, and the log is full of 500s
+
+The web client works — records load, buttons act — but every icon is a box and
+the fonts are wrong. The log shows, for each asset:
+
+```
+FileNotFoundError: [Errno 2] No such file or directory: '.../pbms/odoo/extensions'
+  File "odoo/http.py", line 2352, in statics
+    for module in os.listdir(addons_path):
+```
+
+Odoo's static-file handler lists **every** directory on `addons_path` the first
+time any static file is served. One missing directory raises, so *all* static
+requests return 500 while the JSON-RPC calls carry on working.
+
+`pbms/odoo/extensions` does not exist in current PBMS trees — the adapters live
+in `pbms-connectors` instead. `generate-config.sh` now builds `addons_path`
+from the directories that actually exist and logs each one it skips. Regenerate
+with:
+
+```bash
+bash scripts/generate-config.sh
+```
+
+then restart Odoo. `ext-verify` checks this as `Odoo assets`.
+
+### `pip: command not found` during the PBMS install
+
+Not a PATH problem. `pip install --upgrade pip` uninstalls the old pip before
+installing the new one, so an install interrupted at that exact moment (Ctrl-C,
+a sleeping laptop, a killed CI step) leaves `odoo17/venv` with the pip *package*
+present but no `bin/pip` script, and every later run dies with
+
+```
+scripts/lib/pbms-odoo.sh: line NNN: pip: command not found
+make: *** [install-odoo] Error 127
+```
+
+`pbms_odoo_ensure_venv` now detects and repairs this. Note that `ensurepip
+--upgrade` alone does **not** fix it — it sees the package, reports "already
+satisfied" and exits without recreating the console script, so the repair clears
+the leftover `~ip` directories and uses `pip install --force-reinstall pip`.
+
+### A flaky GitHub clone aborts the PBMS install
+
+Several of PBMS's `requirements.txt` entries are `git+https://...@tag`. pip's
+`--retries` covers index HTTP requests but not git clones, so one reset
+connection used to abort the whole install two thirds of the way through:
+
+```
+error: RPC failed; curl 56 Recv failure: Connection reset by peer
+fatal: early EOF / fatal: index-pack failed
+```
+
+`pbms_pip_install_retry` now retries the command up to three times with a
+backoff. If it still fails after that, it really is the network.
+
 ### The sample data load finds nothing
 
 `docker/db-seed/load_sample_data.py` reads JSON from

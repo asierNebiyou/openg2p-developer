@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Paths and helpers for native PBMS background tasks (staff API + Celery).
 
+# Retry pip on flaky git+https clones (see lib/pip-retry.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pip-retry.sh"
+
 pbms_bg_tasks_load_env() {
   # Rooted at this repo — never depends on the caller's cwd.
   PBMS_DEV_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

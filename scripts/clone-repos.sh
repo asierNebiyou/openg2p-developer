@@ -30,6 +30,7 @@ G2P_BRIDGE_REF="${G2P_BRIDGE_REF:-develop}"
 SPAR_REF="${SPAR_REF:-develop}"
 AWE_REF="${AWE_REF:-develop}"
 REGISTRY_CONNECTOR_REF="${REGISTRY_CONNECTOR_REF:-develop}"
+FASTAPI_COMMON_REF="${FASTAPI_COMMON_REF:-develop}"
 
 clone_repo() {
   local name="$1"
@@ -85,6 +86,18 @@ clone_repo_key() {
       ;;
     registry_connector)
       clone_repo "OpenG2P Registry Connector" "https://github.com/OpenG2P/registry-connector.git" "$REGISTRY_CONNECTOR_REF" "registry-connector"
+      ;;
+    fastapi_common)
+      # Cloned into the workspace rather than installed straight from git.
+      # install-pbms-bg-tasks.sh, install-bridge.sh, install-spar.sh and
+      # install-registry-extension.sh all need this package, so a setup used to
+      # clone the same repo from GitHub four or more times, and ANY one of those
+      # clones failing killed the step minutes from the end:
+      #   error: RPC failed; curl 56 Recv failure: Operation timed out
+      #   ERROR: Failed to build 'git+https://.../openg2p-fastapi-common@develop'
+      # One workspace checkout is faster, survives a flaky network, and matches
+      # how every other OpenG2P repo here is handled.
+      clone_repo "OpenG2P FastAPI Common" "https://github.com/openg2p/openg2p-fastapi-common.git" "$FASTAPI_COMMON_REF" "openg2p-fastapi-common"
       ;;
     odoo_commons)
       clone_repo "OpenG2P Odoo Commons" "https://github.com/OpenG2P/openg2p-odoo-commons.git" "$PBMS_REF" "openg2p-odoo-commons"

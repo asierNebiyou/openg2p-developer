@@ -37,28 +37,28 @@ clone_profile_repo_keys() {
     infra)
       ;;
     farmer-registry)
-      echo "registry_platform iam_service master_data_service awe farmer_registry openg2p_data"
+      echo "fastapi_common registry_platform iam_service master_data_service awe farmer_registry openg2p_data"
       ;;
     national-social-registry)
-      echo "registry_platform iam_service master_data_service awe national_social_registry openg2p_data"
+      echo "fastapi_common registry_platform iam_service master_data_service awe national_social_registry openg2p_data"
       ;;
     village-social-security-registry)
-      echo "registry_platform iam_service master_data_service awe village_social_security_registry openg2p_data"
+      echo "fastapi_common registry_platform iam_service master_data_service awe village_social_security_registry openg2p_data"
       ;;
     registry)
-      echo "registry_platform iam_service master_data_service awe farmer_registry national_social_registry village_social_security_registry openg2p_data"
+      echo "fastapi_common registry_platform iam_service master_data_service awe farmer_registry national_social_registry village_social_security_registry openg2p_data"
       ;;
     pbms)
-      echo "odoo pbms pbms_connectors registry_connector odoo_commons registry_platform iam_service master_data_service awe farmer_registry openg2p_data"
+      echo "fastapi_common odoo pbms pbms_connectors registry_connector odoo_commons registry_platform iam_service master_data_service awe farmer_registry openg2p_data"
       ;;
     bridge)
-      echo "g2p_bridge"
+      echo "fastapi_common g2p_bridge"
       ;;
     spar)
-      echo "spar"
+      echo "fastapi_common spar"
       ;;
     full)
-      echo "odoo pbms pbms_connectors registry_connector odoo_commons registry_platform iam_service master_data_service openg2p_data farmer_registry national_social_registry village_social_security_registry g2p_bridge spar awe"
+      echo "fastapi_common odoo pbms pbms_connectors registry_connector odoo_commons registry_platform iam_service master_data_service openg2p_data farmer_registry national_social_registry village_social_security_registry g2p_bridge spar awe"
       ;;
     *)
       echo "Unknown PROFILE '${1}'. Valid profiles:" >&2

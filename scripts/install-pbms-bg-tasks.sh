@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Retry pip on flaky git+https clones (see lib/pip-retry.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/pip-retry.sh"
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck disable=SC1091
 source "${ROOT_DIR}/scripts/lib/pbms-bg-tasks.sh"
@@ -8,7 +11,16 @@ source "${ROOT_DIR}/scripts/lib/pbms-bg-tasks.sh"
 pbms_bg_tasks_load_env
 pbms_bg_tasks_require_paths
 
-FASTAPI_COMMON='git+https://github.com/openg2p/openg2p-fastapi-common@develop#subdirectory=openg2p-fastapi-common'
+# Prefer the workspace checkout (clone-repos.sh key "fastapi_common") and fall
+# back to GitHub only when it is absent. Installing straight from git+https made
+# every setup re-clone this repo once per service, and a single dropped clone
+# ("RPC failed; curl 56", "fatal: early EOF") aborted the whole install step.
+_FASTAPI_COMMON_LOCAL="${OPENG2P_WORKSPACE:-${ROOT_DIR}/../openg2p-workspace}/openg2p-fastapi-common/openg2p-fastapi-common"
+if [[ -f "${_FASTAPI_COMMON_LOCAL}/pyproject.toml" ]]; then
+  FASTAPI_COMMON="${_FASTAPI_COMMON_LOCAL}"
+else
+  FASTAPI_COMMON='git+https://github.com/openg2p/openg2p-fastapi-common@develop#subdirectory=openg2p-fastapi-common'
+fi
 # fastapi-cache2 (registry adapters) imports starlette templating, which needs jinja2
 # (PBMS Dockerfiles install this explicitly; it is not always pulled transitively).
 PBMS_COMMON_PIP_DEPS=(

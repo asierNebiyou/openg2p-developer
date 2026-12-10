@@ -168,7 +168,28 @@ render_registry_variant() {
     "${common[@]}"
 }
 
+# Keep only the addons directories that are present. A missing entry makes
+# Odoo 500 on every static asset (see pbms-odoo.conf.tpl), and which of these
+# exist depends on the profile the workspace was cloned with.
+PBMS_ADDONS_CANDIDATES=(
+  "${ODOO_PATH}/addons"
+  "${PBMS_PATH}/odoo/community-addons"
+  "${PBMS_PATH}/odoo"
+  "${PBMS_PATH}/odoo/extensions"
+  "${OPENG2P_WORKSPACE}/openg2p-odoo-commons"
+  "${OPENG2P_WORKSPACE}/pbms-connectors/odoo"
+)
+PBMS_ADDONS_PATH=""
+for _d in "${PBMS_ADDONS_CANDIDATES[@]}"; do
+  if [[ -d "$_d" ]]; then
+    PBMS_ADDONS_PATH="${PBMS_ADDONS_PATH:+${PBMS_ADDONS_PATH},}${_d}"
+  else
+    echo "[generate-config] skipping absent Odoo addons path: ${_d}" >&2
+  fi
+done
+
 render "${ROOT_DIR}/templates/pbms-odoo.conf.tpl" "${GENERATED_DIR}/odoo/pbms-odoo.conf" \
+  "{{PBMS_ADDONS_PATH}}" "${PBMS_ADDONS_PATH}" \
   "{{OPENG2P_WORKSPACE}}" "${OPENG2P_WORKSPACE}" \
   "{{ODOO_PATH}}" "${ODOO_PATH}" \
   "{{PBMS_PATH}}" "${PBMS_PATH}" \

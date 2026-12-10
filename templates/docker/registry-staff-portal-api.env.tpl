@@ -25,8 +25,16 @@ REGISTRY_STAFF_PORTAL_API_MASTER_DATA_DB_DBNAME="{{REGISTRY_MASTER_DATA_DB_NAME}
 REGISTRY_STAFF_PORTAL_API_AUTH_ENABLED="{{REGISTRY_AUTH_ENABLED}}"
 REGISTRY_STAFF_PORTAL_API_AUTH_PROVIDER_API_URL="http://iam-staff-api:8000"
 REGISTRY_STAFF_PORTAL_API_KEYCLOAK_CLIENT_ID="{{REGISTRY_KEYCLOAK_CLIENT_ID}}"
-REGISTRY_STAFF_PORTAL_API_AUTH_REDIS_URL="redis://redis:6379/{{REGISTRY_REDIS_DB}}"
-REGISTRY_STAFF_PORTAL_API_REGISTRANT_AUTH_REDIS_URL="redis://redis:6379/{{REGISTRY_REDIS_DB}}"
+# Auth SESSIONS stay on db 0, like iam-staff-portal-api and master-data-api.
+# {{REGISTRY_REDIS_DB}} is the per-variant CELERY database (see
+# generate-docker-config.sh) and must not be reused here: Celery owns every key
+# in its broker db, so putting login sessions in it meant the staff API could
+# not find the session behind X-Session-Id and answered 401 to every call the
+# UI proxied. The UI then re-fetched /api/me and retried forever, which is the
+# "login screen keeps refreshing / dashboard stuck on Loading..." symptom.
+# Session keys carry their own ids, so sharing db 0 across services is safe.
+REGISTRY_STAFF_PORTAL_API_AUTH_REDIS_URL="redis://redis:6379/0"
+REGISTRY_STAFF_PORTAL_API_REGISTRANT_AUTH_REDIS_URL="redis://redis:6379/0"
 
 REGISTRY_STAFF_PORTAL_API_AUDIT_ENABLED="false"
 REGISTRY_STAFF_PORTAL_API_OPENAPI_ROOT_PATH="/"

@@ -99,7 +99,14 @@ VARIANT="$VARIANT" \
   bash "${ROOT_DIR}/scripts/seed-registry-db.sh" "$VARIANT"
 
 if registry_variant_is_custom "$VARIANT"; then
-  bash "${ROOT_DIR}/scripts/keycloak-ensure-extension-clients.sh" "$VARIANT" || true
+  # keycloak_init.py is idempotent and reads every workspace
+  # .openg2p-extension.yaml, so this ensures the custom extension's client and
+  # roles without needing kcadm (which the host usually does not have — the
+  # old keycloak-ensure-extension-clients.sh hit its "kcadm not available"
+  # guard here and silently did nothing).
+  KEYCLOAK_URL="${KEYCLOAK_URL:-http://localhost:${KEYCLOAK_PORT:-8080}}" \
+  OPENG2P_WORKSPACE="${OPENG2P_WORKSPACE:-${ROOT_DIR}/../openg2p-workspace}" \
+    python3 "${ROOT_DIR}/scripts/keycloak_init.py" || true
 fi
 
 echo

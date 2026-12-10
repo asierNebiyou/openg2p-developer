@@ -95,3 +95,12 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 \c vsss_registry_db
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+-- AWE builds a trigram index on its approval_task table at startup:
+--   CREATE INDEX idx_task_search_text_gin ON approval_task USING gin (search_text gin_trgm_ops)
+-- Without the extension the API dies during startup with
+--   operator class "gin_trgm_ops" does not exist for access method "gin"
+-- which makes awe-api unhealthy and takes the whole commons stack down with
+-- it ("dependency failed to start: container openg2p-awe-api is unhealthy").
+\c awe
+CREATE EXTENSION IF NOT EXISTS pg_trgm;

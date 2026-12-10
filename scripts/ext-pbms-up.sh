@@ -12,7 +12,8 @@
 #   SKIP_SR_CHECK=1   start PBMS even when the SR is down (adapters will error)
 #   PBMS_REGISTRY_CONNECTOR=db|dci   how PBMS reads the registry (default db)
 #   PBMS_ODOO_INIT_MODULES=...       Odoo apps to install (see default below)
-#   PBMS_WITH_SPAR / PBMS_WITH_BRIDGE  left false here; disbursement is a later step
+#   EXT_WITH_SPAR=1 / EXT_WITH_BRIDGE=1  opt in to SPAR / G2P Bridge
+#                                     (both forced off otherwise; disbursement is a later step)
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -67,8 +68,18 @@ set_env_key PBMS_REGISTRY_CONNECTOR "${PBMS_REGISTRY_CONNECTOR:-db}"
 # PBMS_WITH_REGISTRY=false means "do not also start a native registry here" —
 # the SR is already running (Docker or native) and PBMS just reads it.
 set_env_key PBMS_WITH_REGISTRY false
-set_env_key PBMS_WITH_SPAR "${PBMS_WITH_SPAR:-false}"
-set_env_key PBMS_WITH_BRIDGE "${PBMS_WITH_BRIDGE:-false}"
+# Forced off, not defaulted off. PBMS_WITH_SPAR / PBMS_WITH_BRIDGE cannot be
+# read as "what the developer wants" here: .env is bootstrapped from
+# .env.example, which ships both as true for the full-stack flow, and
+# ext-up.sh sources .env with `set -a` — so by the time this script runs, both
+# are already exported as true whether or not anyone asked for them. A
+# `${PBMS_WITH_BRIDGE:-false}` default therefore never fires, and the extension
+# stack (which has no bridge and no SPAR) died here with
+#   [pbms] PBMS_WITH_BRIDGE=true but g2p-bridge is not cloned.
+# EXT_WITH_SPAR / EXT_WITH_BRIDGE are the opt-in, because nothing else sets
+# them, so they still mean what the developer typed.
+set_env_key PBMS_WITH_SPAR "${EXT_WITH_SPAR:-false}"
+set_env_key PBMS_WITH_BRIDGE "${EXT_WITH_BRIDGE:-false}"
 
 # ---- 3. repos ---------------------------------------------------------------
 echo "==> Checking Odoo + PBMS repos ..."
@@ -148,6 +159,12 @@ if [[ ${#need_install[@]} -gt 0 ]]; then
     -d "${PBMS_DB_NAME}" -i "${install_csv}" \
     --stop-after-init --without-demo=all
 fi
+
+# Installing the modules is not enough to be able to USE PBMS: every PBMS menu
+# is gated behind g2p_pbms application groups, and admin is in none of them by
+# default, so the app is missing from the Odoo apps menu entirely. Grant them
+# here, while Odoo is stopped, so the menu cache is rebuilt by the start below.
+bash "${ROOT_DIR}/scripts/pbms-grant-admin-groups.sh" || true
 
 make init-pbms-bg-tasks
 
