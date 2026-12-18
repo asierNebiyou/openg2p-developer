@@ -17,8 +17,31 @@ ODOO_PATH="${ODOO_PATH:-${OPENG2P_WORKSPACE}/odoo17}"
 PBMS_PATH="${PBMS_PATH:-${OPENG2P_WORKSPACE}/pbms}"
 # .env often stores these relative to the developer repo. Odoo is started with
 # its work directory as cwd, so a relative addons_path would miss core addons.
-ODOO_PATH="$(cd "$ROOT_DIR" && cd "$ODOO_PATH" && pwd)"
-PBMS_PATH="$(cd "$ROOT_DIR" && cd "$PBMS_PATH" && pwd)"
+#
+# Absolutize only when the directory is really there. Both paths feed the PBMS
+# config alone (the odoo.conf template and its addons_path); a registry-only
+# bring-up -- `make ext-registry-up`, whose profile clones neither odoo17 nor
+# pbms -- has no use for them. Under `set -e` an unconditional `cd` into a
+# missing directory aborted the whole script before it wrote a single file:
+#   generate-config.sh: line 20: cd: ../openg2p-workspace/odoo17: No such file
+#   or directory
+#   make: *** [Makefile:281: ext-registry-up] Error 1
+# That bit only on machines which had not ALSO cloned the PBMS profile, so it
+# stayed invisible wherever both profiles had been set up. Keeping the
+# unresolved path is safe: the addons_path loop below already drops entries
+# that do not exist, and PBMS cannot start without its repo anyway.
+abs_or_keep() {
+  local _p="$1"
+  if [[ -d "$_p" ]]; then
+    (cd "$ROOT_DIR" && cd "$_p" && pwd)
+  elif [[ "$_p" = /* ]]; then
+    printf '%s\n' "$_p"
+  else
+    printf '%s\n' "${ROOT_DIR}/${_p#./}"
+  fi
+}
+ODOO_PATH="$(abs_or_keep "$ODOO_PATH")"
+PBMS_PATH="$(abs_or_keep "$PBMS_PATH")"
 GENERATED_DIR="${ROOT_DIR}/generated"
 
 POSTGRES_HOST="${POSTGRES_HOST:-localhost}"
