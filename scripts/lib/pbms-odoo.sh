@@ -6,6 +6,22 @@
 # Retry pip on flaky git+https clones (see lib/pip-retry.sh).
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pip-retry.sh"
 
+# Absolutize a workspace path, tolerating one that is not cloned yet.
+# A bare `cd` here dies under `set -e` before the caller can say anything
+# useful, and these helpers are only safe today because the scripts that
+# source them clone the repos first. Keeping the unresolved path removes that
+# ordering dependency; callers already check for the files they need.
+_pbms_odoo_abs_or_keep() {
+  local _p="$1" _root="$2"
+  if [[ -d "$_p" ]]; then
+    (cd "$_p" && pwd)
+  elif [[ "$_p" = /* ]]; then
+    printf '%s\n' "$_p"
+  else
+    printf '%s\n' "${_root}/${_p#./}"
+  fi
+}
+
 pbms_odoo_load_env() {
   PBMS_DEV_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
@@ -18,25 +34,13 @@ pbms_odoo_load_env() {
 
   # Relative workspace paths are relative to the developer repo, not cwd.
   OPENG2P_WORKSPACE="${OPENG2P_WORKSPACE:-../openg2p-workspace}"
-  if [[ "$OPENG2P_WORKSPACE" != /* ]]; then
-    OPENG2P_WORKSPACE="$(cd "${PBMS_DEV_ROOT}/${OPENG2P_WORKSPACE}" && pwd)"
-  else
-    OPENG2P_WORKSPACE="$(cd "$OPENG2P_WORKSPACE" && pwd)"
-  fi
+  OPENG2P_WORKSPACE="$(_pbms_odoo_abs_or_keep "$OPENG2P_WORKSPACE" "${PBMS_DEV_ROOT}")"
 
   ODOO_PATH="${ODOO_PATH:-${OPENG2P_WORKSPACE}/odoo17}"
-  if [[ "$ODOO_PATH" != /* ]]; then
-    ODOO_PATH="$(cd "${PBMS_DEV_ROOT}/${ODOO_PATH}" && pwd)"
-  else
-    ODOO_PATH="$(cd "$ODOO_PATH" && pwd)"
-  fi
+  ODOO_PATH="$(_pbms_odoo_abs_or_keep "$ODOO_PATH" "${PBMS_DEV_ROOT}")"
 
   PBMS_PATH="${PBMS_PATH:-${OPENG2P_WORKSPACE}/pbms}"
-  if [[ "$PBMS_PATH" != /* ]]; then
-    PBMS_PATH="$(cd "${PBMS_DEV_ROOT}/${PBMS_PATH}" && pwd)"
-  else
-    PBMS_PATH="$(cd "$PBMS_PATH" && pwd)"
-  fi
+  PBMS_PATH="$(_pbms_odoo_abs_or_keep "$PBMS_PATH" "${PBMS_DEV_ROOT}")"
 
   PBMS_ODOO_CONF="${PBMS_DEV_ROOT}/generated/odoo/pbms-odoo.conf"
   PBMS_DB_NAME="${PBMS_DB_NAME:-pbmsdb}"
